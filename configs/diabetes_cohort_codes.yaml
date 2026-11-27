@@ -1,0 +1,72 @@
+# =============================================================================
+# T2DM cohort ICD code classification rules
+#
+# Used by src/diabetes_filter.py to classify every diagnosis row into a
+# category BEFORE cohort membership is decided. Kept as a separate config
+# (not hard-coded in Python) so the code list is auditable and can be
+# extended when moving from the MIMIC-IV demo to the full v3.1 release.
+#
+# ICD-9 250.xx uses a documented 5th-digit convention:
+#   5th digit 0 or 2 -> Type II or unspecified type
+#   5th digit 1 or 3 -> Type I (juvenile) type
+# This is encoded as a rule (fifth_digit_rules), not as 40 hand-listed codes.
+# =============================================================================
+
+icd9_rules:
+  # Primary diabetes-type codes: 250 + 2-digit manifestation + 5th digit (type/control)
+  - prefix: "250"
+    length: 5
+    fifth_digit_rules:
+      "0": type2 # not stated as uncontrolled, type II or unspecified
+      "2": type2 # uncontrolled, type II or unspecified
+      "1": type1 # not stated as uncontrolled, type I
+      "3": type1 # uncontrolled, type I
+
+  # Secondary diabetes mellitus (due to another condition) -- NOT primary T1/T2
+  - prefix: "249"
+    category: secondary
+
+  # Diabetes-related complication code that does NOT itself specify type
+  # (e.g. 357.2 Polyneuropathy in diabetes). Should never be used alone to
+  # assign a patient to the T2DM cohort.
+  - exact: ["3572"]
+    category: complication_nonspecific
+
+  # Family history of diabetes -- mentions "diabetes" in the title but is
+  # NOT a diagnosis of diabetes in this patient. Critical exclusion.
+  - exact: ["V180"]
+    category: family_history
+
+  # Gestational / pregnancy-related diabetes codes
+  - prefix: "6488"
+    category: gestational
+  - exact: ["7751"]
+    category: gestational
+
+icd10_rules:
+  - prefix: "E11"
+    category: type2
+  - prefix: "E10"
+    category: type1
+  - prefix: "E08"
+    category: secondary # diabetes due to underlying condition
+  - prefix: "E09"
+    category: secondary # drug- or chemical-induced diabetes
+  - prefix: "E13"
+    category: other_specified
+  - prefix: "O24"
+    category: gestational
+  - exact: ["Z833"]
+    category: family_history
+
+# Categories that must NEVER by themselves count toward T2DM cohort inclusion.
+exclude_from_cohort_categories:
+  - family_history
+  - gestational
+  - secondary
+  - other_specified
+  - complication_nonspecific
+  - unclassified_diabetes_mention
+
+# Category whose presence flags a possible coding conflict with a type2 patient.
+conflict_category: type1

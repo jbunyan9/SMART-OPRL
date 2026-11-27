@@ -1,0 +1,176 @@
+# =============================================================================
+# SMART-OPRL Configuration
+# Safe, Explainable, and Personalized Optimization-Based Reinforcement Learning
+# for Type 2 Diabetes Management
+# =============================================================================
+
+random_seed: 42
+cohort_definition: "definition_B_strict"   # main cohort; definition_C_robust for sensitivity analysis
+
+# -----------------------------------------------------------------------------
+# Data paths
+# -----------------------------------------------------------------------------
+data:
+  # Root of the extracted MIMIC-IV release. Update this if you swap the demo
+  # dataset (100 patients, open access) for the full credentialed v3.1 release.
+  mimic_root: "/Users/john_lkef/MIMIC/mimiciv_t2d_subset"
+  hosp_dir: "/Users/john_lkef/MIMIC/mimiciv_t2d_subset/hosp"
+  icu_dir: "/Users/john_lkef/MIMIC/mimiciv_t2d_subset/icu"
+
+  interim_dir: "data/interim"
+  processed_dir: "data/processed"
+
+  # Dataset identity flag. IMPORTANT: the demo release contains only 100
+  # subjects and is not statistically representative of the full MIMIC-IV
+  # cohort. All downstream results must be labeled accordingly until the
+  # pipeline is re-run against the full credentialed v3.1 release.
+  dataset_variant: "full-v3.1"   # one of: "demo-2.2", "full-v3.1"
+
+# -----------------------------------------------------------------------------
+# Required tables for Stage 1 schema verification
+# -----------------------------------------------------------------------------
+required_tables:
+  patients: "hosp/patients.csv"
+  admissions: "hosp/admissions.csv"
+  transfers: "hosp/transfers.csv"
+  diagnoses_icd: "hosp/diagnoses_icd.csv"
+  d_icd_diagnoses: "hosp/d_icd_diagnoses.csv"
+  labevents: "hosp/labevents.csv"
+  d_labitems: "hosp/d_labitems.csv"
+  prescriptions: "hosp/prescriptions.csv"
+  emar: "hosp/emar.csv"
+  emar_detail: "hosp/emar_detail.csv"
+  procedures_icd: "hosp/procedures_icd.csv"
+  icustays: "icu/icustays.csv"
+  chartevents: "icu/chartevents.csv"
+
+# Additional tables present in this release, not required by the spec but
+# useful later (e.g., omr.csv often contains outpatient BMI/BP, useful for
+# T2DM risk features).
+optional_tables:
+  d_icd_procedures: "hosp/d_icd_procedures.csv"
+  drgcodes: "hosp/drgcodes.csv"
+  hcpcsevents: "hosp/hcpcsevents.csv"
+  d_hcpcs: "hosp/d_hcpcs.csv"
+  microbiologyevents: "hosp/microbiologyevents.csv"
+  omr: "hosp/omr.csv"
+  pharmacy: "hosp/pharmacy.csv"
+  poe: "hosp/poe.csv"
+  poe_detail: "hosp/poe_detail.csv"
+  provider: "hosp/provider.csv"
+  services: "hosp/services.csv"
+  d_items: "icu/d_items.csv"
+  datetimeevents: "icu/datetimeevents.csv"
+  ingredientevents: "icu/ingredientevents.csv"
+  inputevents: "icu/inputevents.csv"
+  outputevents: "icu/outputevents.csv"
+  procedureevents: "icu/procedureevents.csv"
+  caregiver: "icu/caregiver.csv"
+
+# -----------------------------------------------------------------------------
+# Output paths
+# -----------------------------------------------------------------------------
+output:
+  models_dir: "outputs/models"
+  figures_dir: "outputs/figures"
+  tables_dir: "outputs/tables"
+  logs_dir: "outputs/logs"
+
+# -----------------------------------------------------------------------------
+# Target / task definitions (placeholders — finalized in Phase 4-6)
+# -----------------------------------------------------------------------------
+target:
+  name: "adverse_glycemic_or_readmission_risk"
+  horizon_hours: 24            # prediction horizon
+  time_window_hours: 48        # lookback window for state construction
+
+# -----------------------------------------------------------------------------
+# PSO (particle swarm optimization) hyperparameters
+# -----------------------------------------------------------------------------
+pso:
+  n_particles: 30
+  n_iterations: 100
+  inertia_weight: 0.7
+  cognitive_coefficient: 1.5
+  social_coefficient: 1.5
+  min_features: 5
+  max_features: 50
+  fitness_alpha: 0.6   # weight on (1 - validation AUC)
+  fitness_beta: 0.3    # weight on feature-count penalty
+  fitness_gamma: 0.1   # weight on calibration error
+  # --- Revision (reviewer comment 3): fitness from TRAIN-only patient-grouped CV ---
+  fitness_cv_folds: 3              # GroupKFold folds (by patient) inside the training split
+  fitness_subsample_patients: 10000  # training patients used for the PSO search (speed); null = all
+  early_stopping_patience: 15      # stop a run after this many iterations without improvement
+  n_runs: 5                        # independent PSO runs (seeds 42..46) -> selection stability
+
+# -----------------------------------------------------------------------------
+# PPO (proximal policy optimization) hyperparameters
+# -----------------------------------------------------------------------------
+ppo:
+  policy: "MlpPolicy"
+  n_envs: 1
+  total_timesteps: 2000000   # REVISION: chosen on VALIDATION split (stage10_rev_tuning_validation.csv; admission-glucose state)
+  learning_rate: 0.0003
+  n_steps: 2048
+  batch_size: 64
+  n_epochs: 10
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_range: 0.2
+  ent_coef: 0.01   # REVISION: chosen on VALIDATION split
+  vf_coef: 0.5
+  max_grad_norm: 0.5
+  n_episodes_train: 5000
+  n_episodes_eval: 500
+
+# -----------------------------------------------------------------------------
+# Safety thresholds for the digital-twin environment
+# -----------------------------------------------------------------------------
+safety:
+  max_risk_increase_per_step: 0.15
+  hypoglycemia_glucose_threshold_mg_dl: 70
+  hyperglycemia_glucose_threshold_mg_dl: 250
+  max_consecutive_treatment_changes: 2
+  safety_violation_penalty: -5.0
+
+# -----------------------------------------------------------------------------
+# Train / validation / test split (patient-level)
+# -----------------------------------------------------------------------------
+split:
+  train_fraction: 0.7
+  val_fraction: 0.15
+  test_fraction: 0.15
+  split_by: "subject_id"   # patient-level split — never by row/event
+
+# -----------------------------------------------------------------------------
+# REVISION (Step 9): digital-twin glucose model + reward weights.
+# All values are documented ASSUMPTIONS (see src/digital_twin.py docstring);
+# vary effect_multiplier (0.5, 1.0, 1.5, 2.0) for the sensitivity analysis.
+# -----------------------------------------------------------------------------
+twin:
+  target_low_mg_dl: 140          # ADA inpatient glucose target range
+  target_high_mg_dl: 180
+  effect_fraction_per_level: 0.15  # each intensification level lowers glucose equilibrium ~15%
+  effect_multiplier: 1.0
+  min_level: -2
+  max_level: 3
+  mean_reversion_per_day: 0.5
+  glucose_noise_cv: 0.15
+  obs_noise_sd_unmonitored: 25.0   # mg/dL observation noise without monitoring
+  obs_noise_sd_monitored: 5.0
+  hba1c_time_constant_days: 90
+  glucose_floor_mg_dl: 40
+  initial_glucose_observed_only: true
+
+reward_weights:
+  glycemic: 1.0            # per 50 mg/dL outside the target range (primary objective)
+  risk_improvement: 5.0    # secondary: x drop in calibrated readmission risk
+  treatment_change: 0.1    # burden of any regimen change
+  monitoring_cost: 0.05    # burden of extra monitoring
+
+# REVISION: PPO settings checked on the VALIDATION split only (python -m src.rl_experiments --part tune)
+rl_experiments:
+  tune_grid:
+    - {total_timesteps: 1000000, ent_coef: 0.01}
+    - {total_timesteps: 2000000, ent_coef: 0.01}

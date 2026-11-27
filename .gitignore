@@ -1,0 +1,22 @@
+# MIMIC-IV data and anything derived from it: never upload
+data/
+outputs/
+models/
+*.csv
+*.csv.gz
+*.parquet
+*.pkl
+*.joblib
+*.zip
+*.log
+smart_oprl_demo_backup/
+src/_originals_before_revision/
+
+# Python / system files
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+.ipynb_checkpoints/
+.vscode/
+configs/config_demo_backup.yaml
